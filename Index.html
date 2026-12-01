@@ -722,6 +722,12 @@ function drawJamKat(host, HS, arr, prev, cat) {
 /* ---- akses data ---- */
 // Semua angka di D sudah mengikuti filter area / lokasi (lihat derive).
 const catParams = k => P.filter(p => p.kat === k);
+// filter Event (seluruh dashboard): okEvt = parameter ikut dihitung; paramTampil / katTampil = baris & kartu yang ditampilkan
+const okEvt = key => !EVTS.size || EVTS.has(key);
+const paramTampil = k => catParams(k).filter(p => okEvt(p.key));
+const katTampil = () => { const L = CATS.filter(c => paramTampil(c.key).length); return L.length ? L : CATS; };
+const kunciEvt = () => EVTS.size ? JSON.stringify(P.filter(p => EVTS.has(p.key)).map(p => p.key).sort()) : '';
+const labelEvt = () => { if (!EVTS.size) return ''; const pil = P.filter(p => EVTS.has(p.key)); return !pil.length || pil.length === P.length ? '' : ' · ' + (pil.length === 1 ? pil[0].label : pil.length + ' event'); };
 const nilai = (label, m) => { const a = D.nilai[label]; return a && a[m] !== null && a[m] !== undefined ? a[m] : null; };
 const nilaiKat = (k, m) => { let s = 0, ada = false; catParams(k).forEach(p => { const v = nilai(p.key, m); if (v !== null) { s += v; ada = true; } }); return ada ? s : null; };
 const nilaiNas = m => { let s = 0, ada = false; CATS.forEach(c => { const v = nilaiKat(c.key, m); if (v !== null) { s += v; ada = true; } }); return ada ? s : null; };
@@ -761,7 +767,7 @@ function teksRentang(a, b, panjang) {
 }
 const cmpSendiri = () => !!(WIN && WIN.waktu && WIN.waktu.cmp);
 const ketSama = () => cmpSendiri() ? (shift || jam >= 0 ? '(jam yang sama)' : '') : '(tanggal & jam yang sama)';
-const kunciW = () => [mon, tgl, shift, jam, tgl2, rentangCmp()].join('_');
+const kunciW = () => [mon, tgl, shift, jam, tgl2, rentangCmp(), kunciEvt()].join('_');
 const modeWaktu = () => adaJam() && (tgl > 0 || shift > 0 || jam >= 0);
 const labelJam = () => jam >= 0 ? `jam ${jj(jam)}–${jj(jam + 1)}` : shift ? `Shift ${shift} (${jj(SHIFT[shift][0])}–${jj(SHIFT[shift][1])})` : '';
 function labelWaktu(prev) {
@@ -777,7 +783,7 @@ const nHari = m => new Date(D.tahun, m + 1, 0).getDate();
 const perHari = (v, m) => v === null || v === undefined ? '–' : d1(v / nHari(m));
 const cocokReg = r => sel === 'ALL' || r === sel;
 const lokNama = i => i >= 0 ? RAW.lok[i][0] : '';
-const scope = () => (selLok >= 0 ? lokNama(selLok) + ' (' + rn(sel) + ')' : sel === 'ALL' ? 'semua area' : rn(sel)) + labelPj();
+const scope = () => (selLok >= 0 ? lokNama(selLok) + ' (' + rn(sel) + ')' : sel === 'ALL' ? 'semua area' : rn(sel)) + labelPj() + labelEvt();
 
 /* ================= KONTROL ================= */
 function chips() {
@@ -810,7 +816,7 @@ function derive() {
   const regional = {}; A.forEach(a => regional[a] = {total: nul12(), kat: {}, lokasi: 0});
   const L = {};   // per lokasi: {i, l, r, m: {bulan: {DB, DD, FM, t}}}
   RAW.fakta.forEach(([m, ai, li, pi, n]) => {
-    if (!okLok(li)) return;
+    if (!okLok(li) || !okEvt(P[pi].key)) return;
     const k = P[pi].kat, a = A[ai];
     if (okArea(ai)) nilai[P[pi].key][m] += n;
     const o = regional[a]; o.total[m] += n; const km = o.kat[m] || (o.kat[m] = {DB: 0, DD: 0, FM: 0}); km[k] += n;
@@ -825,11 +831,23 @@ function derive() {
   const lokasiYTD = LL.map(o => { const s = {DB: 0, DD: 0, FM: 0, t: 0}; let n = 0;
     Object.keys(o.m).forEach(m => { if (+m > mon) return; const x = o.m[m]; s.DB += x.DB; s.DD += x.DD; s.FM += x.FM; s.t += x.t; if (x.t > 0) n++; });
     return {i: o.i, l: o.l, r: o.r, ...s, n, avg: n ? s.t/n : null}; }).filter(o => o.t).sort((a, b) => b.t - a.t);
-  const H = {};
-  RAW.harian.forEach(([m, d, ai, li, a, b, c]) => { if (!okLok(li)) return; const k = m + '|' + d + '|' + ai; const h = H[k] || (H[k] = [m, d, A[ai], 0, 0, 0]); h[3] += a; h[4] += b; h[5] += c; });
+  const H = {}; D.harianMuat = false;
+  if (!EVTS.size) RAW.harian.forEach(([m, d, ai, li, a, b, c]) => { if (!okLok(li)) return; const k = m + '|' + d + '|' + ai; const h = H[k] || (H[k] = [m, d, A[ai], 0, 0, 0]); h[3] += a; h[4] += b; h[5] += c; });
+  else {
+    // filter Event: data harian utama hanya punya total per kategori, jadi event per tanggal diambil dari data filter Event (getDataEvent) bulan-bulan yang dipakai grafik
+    [mon, prevM(), mon > 0 ? mon - 1 : null].filter((m, i, a) => m !== null && ADA.indexOf(m) >= 0 && a.indexOf(m) === i).forEach(m => {
+      muatEvent(m);
+      const w = EVD[m];
+      if (w === 'muat') { D.harianMuat = true; return; }
+      if (!w || !w.fakta) return;
+      w.fakta.forEach(([d, ai, wl, pi, v]) => { const p = w.params[pi];
+        if (!p || !EVTS.has(p.key) || !okLok(w.lokMap[wl]) || !CATS.some(c => c.key === p.kat)) return;
+        const k = m + '|' + d + '|' + ai, h = H[k] || (H[k] = [m, d, A[ai], 0, 0, 0]); h[3 + ['DB', 'DD', 'FM'].indexOf(p.kat)] += v; });
+    });
+  }
   const X = RAW.driver;
   D.drvNama = X ? X.nama : [];
-  const drv = !X ? null : (selLok >= 0 ? X.lok.filter(r => r[2] === selLok) : sel !== 'ALL' ? X.area.filter(r => A[r[1]] === sel) : X.all).filter(r => namaDriverOk(D.drvNama[r[4]]));
+  const drv = !X ? null : (selLok >= 0 ? X.lok.filter(r => r[2] === selLok) : sel !== 'ALL' ? X.area.filter(r => A[r[1]] === sel) : X.all).filter(r => namaDriverOk(D.drvNama[r[4]]) && P[r[3]] && okEvt(P[r[3]].key));
   Object.assign(D, {nilai, regional, lokasiBulan, lokasiYTD, harian: Object.values(H), drv});
 }
 function kontrol() {
@@ -891,7 +909,7 @@ function renderHarian() {
   const cur = hariBulan(mon), prv = pm === null ? null : hariBulan(pm);
   const lingkup = scope();
   document.getElementById('bdayLeg').hidden = !cur;
-  if (!cur) { sub.textContent = lingkup; host.innerHTML = `<div class="emptyamt">${D.harian ? `Data harian ${BLN[mon]} belum ada. Pastikan file Data bulan ini ada di folder data dan sheet Event berisi kolom Tanggal.` : 'Data harian belum ada di folder data.'}</div>`; return; }
+  if (!cur) { sub.textContent = lingkup; host.innerHTML = `<div class="emptyamt">${D.harianMuat ? 'Memuat data event per tanggal…' : D.harian ? `Data harian ${BLN[mon]} belum ada. Pastikan file Data bulan ini ada di folder data dan sheet Event berisi kolom Tanggal.` : 'Data harian belum ada di folder data.'}</div>`; return; }
   document.getElementById('bdayCmpLeg').hidden = !prv;
   document.getElementById('bdayCmpName').textContent = prv ? BLN[pm] + ' (tanggal yang sama)' : '';
   const isi = cur.filter(o => o.ada), avg = sum(isi.map(o => o.t)) / (isi.length || 1);
@@ -954,7 +972,7 @@ function muatWaktu(key) {
   muatLayar(1, 'Memuat data tanggal…');
   google.script.run.withSuccessHandler(j => { muatLayar(-1); if (WKEY !== key) return; WIN = siapkanWin(JSON.parse(j)); render(); })
     .withFailureHandler(e => { muatLayar(-1); if (WKEY !== key) return; if (perluLogin(e)) return; ERRW = 'Data waktu gagal dimuat: ' + (e && e.message ? e.message : e); tgl = tgl2 = 0; shift = 0; jam = -1; WKEY = ''; render(); })
-    .getDataWaktu(TOKEN, mon, tgl, shift, jam, tgl2, rentangCmp());
+    .getDataWaktu(TOKEN, mon, tgl, shift, jam, tgl2, rentangCmp(), kunciEvt());
 }
 function deriveWaktu() {
   const A = RAW.areas, w = WIN, kp = w.waktu.adaPrev, okLok = li => selLok < 0 || li === selLok;
@@ -1045,7 +1063,7 @@ function renderDriver() {
   document.getElementById('drvSub').textContent = `${B} · ${scope()} · nama Driver dari kolom AMT 1, event tanpa nama Driver tidak dihitung`;
   if (!D.drv) { host.innerHTML = `<section class="panel"><div class="emptyamt">Data Driver belum ada.</div></section>`; return; }
   const by = {}; D.drv.filter(r => r[0] === KC).forEach(r => (by[r[3]] = by[r[3]] || []).push(r));
-  host.innerHTML = CATS.map(cat => catParams(cat.key).filter(p => !/^harsh/i.test(p.label)).map(p => {
+  host.innerHTML = CATS.map(cat => paramTampil(cat.key).filter(p => !/^harsh/i.test(p.label)).map(p => {
     const rows = (by[P.indexOf(p)] || []).sort((a, b) => b[5] - a[5]).slice(0, TOP_DRIVER), mx = rows.length ? rows[0][5] : 1;
     return `<section class="panel drv"><div class="ph" style="background:${cat.tint};border-left-color:${cat.color}"><h2><i style="background:${cat.color}"></i>${p.label}</h2><p style="color:${cat.dark}">${cat.name}</p></div>` + (rows.length
       ? `<table class="drvtbl"><tbody>` +
@@ -1061,7 +1079,7 @@ function renderBulan() {
   peringatan(document.getElementById('bwarn'));
   // nilai per parameter / kategori untuk periode k (bulan, atau 'W' / 'P' saat filter waktu aktif)
   const nv = (key, k) => !W ? nilai(key, k) : k === null ? null : ((D.nilaiW[key] || {W: 0, P: KP ? 0 : null})[k] ?? null);
-  const nk = (ck, k) => { let s0 = 0, ada = false; catParams(ck).forEach(p => { const v = nv(p.key, k); if (v !== null) { s0 += v; ada = true; } }); return ada ? s0 : null; };
+  const nk = (ck, k) => { let s0 = 0, ada = false; paramTampil(ck).forEach(p => { const v = nv(p.key, k); if (v !== null) { s0 += v; ada = true; } }); return ada ? s0 : null; };
   const S3 = k => k === null ? (W ? 'Sebelumnya' : 'Bln lalu') : W ? pendekK(k) : B3[k];
   const HS = jam >= 0 ? [jam] : shift ? jamShift(shift) : Array.from({length: 24}, (_, i) => i);
 
@@ -1084,8 +1102,8 @@ function renderBulan() {
   const ketTabel = pm === null ? `Tabel: <b>${pjg(W ? 'W' : mon)}</b> · belum ada periode pembanding${W ? (rentangCmp() ? ' (belum ada data di rentang pembanding)' : ' (belum ada data bulan sebelumnya)') : ''}.`
     : `Tabel: <b>${pjg(W ? 'W' : mon)}</b> dibanding <b>${pjg(pm)}</b>${W && D.jamTak ? ' · data tanpa jam kejadian, dihitung sehari penuh' : ''}.`;
   const HB = W || PERIODE === 'tahun' ? null : hariBulan(mon);
-  CATS.forEach(cat => {
-    const ps = catParams(cat.key), arr = W ? null : BLN.map((_, m) => nilaiKat(cat.key, m)), kc = W ? 'W' : mon;
+  katTampil().forEach(cat => {   // filter Event: kategori tanpa event terpilih tidak ditampilkan, baris tabel hanya event terpilih
+    const ps = paramTampil(cat.key), arr = W ? null : BLN.map((_, m) => nilaiKat(cat.key, m)), kc = W ? 'W' : mon;
     const cur = W ? nk(cat.key, 'W') : arr[mon], prv = pm === null ? null : W ? nk(cat.key, pm) : arr[pm], pct = prv ? cur/prv : NaN;
     let up = null, dn = null;
     if (pm !== null) ps.forEach(p => { const a = nv(p.key, kc), b = nv(p.key, pm); if (a === null || b === null) return; const d = a - b;
@@ -1134,11 +1152,12 @@ function renderRekap() {
   const adaKat = REG.some(r => D.regional[r] && D.regional[r].kat[KC]);
   document.getElementById('bregSub').textContent = `${judulK(KC)} ${KP === null ? (KC === 'W' ? (rentangCmp() ? 'tanpa pembanding (belum ada data di rentang pembanding)' : 'tanpa pembanding (belum ada data bulan sebelumnya)') : 'dibanding bulan lalu') : 'dibanding ' + namaK(KP)} · urut dari ${KET_URUT[URUT.a.k]} ${URUT.a.d < 0 ? 'terbesar' : 'terkecil'} · klik judul kolom untuk mengurutkan, klik baris untuk memfilter`;
   let tot = 0, totp = 0; const tk = {DB: 0, DD: 0, FM: 0};
-  document.getElementById('breg').innerHTML = `<thead><tr><th>Regional</th>${adaKat ? CATS.map(c => `<th>${c.name}</th>`).join('') : ''}${thUrut('a', 't', pendekK(KC))}${thUrut('a', 'p', KP === null ? (KC === 'W' ? 'Sebelumnya' : 'Bln lalu') : pendekK(KP))}${thUrut('a', 'n', 'Persentase')}</tr></thead><tbody>` +
+  const KT = katTampil();
+  document.getElementById('breg').innerHTML = `<thead><tr><th>Regional</th>${adaKat ? KT.map(c => `<th>${c.name}</th>`).join('') : ''}${thUrut('a', 't', pendekK(KC))}${thUrut('a', 'p', KP === null ? (KC === 'W' ? 'Sebelumnya' : 'Bln lalu') : pendekK(KP))}${thUrut('a', 'n', 'Persentase')}</tr></thead><tbody>` +
     REG.slice().sort((a, b) => bandingUrut(URUT.a, {t: regTot(a, KC), p: KP === null ? null : regTot(a, KP)}, {t: regTot(b, KC), p: KP === null ? null : regTot(b, KP)})).map(r => { const o = D.regional[r] || {total: [], kat: {}}, t = regTot(r, KC), p = KP === null ? null : regTot(r, KP), k = o.kat[KC];
       tot += t || 0; totp += p || 0; if (k) CATS.forEach(c => tk[c.key] += k[c.key] || 0);
-      return `<tr data-r="${r}" style="cursor:pointer${sel !== 'ALL' && sel !== r ? ';opacity:.45' : ''}"><td><span class="rdot" style="background:${rv(r)}"></span>${rn(r)}</td>${adaKat ? CATS.map(c => `<td>${k ? nf(k[c.key]) : '–'}</td>`).join('') : ''}<td><b>${t === null ? '–' : nf(t)}</b></td><td>${p === null ? '–' : nf(p)}</td><td style="white-space:nowrap">${t === null ? '–' : naikTxt(t, p)}</td></tr>`; }).join('') +
-    `<tr class="tot"><td>TOTAL</td>${adaKat ? CATS.map(c => `<td>${nf(tk[c.key])}</td>`).join('') : ''}<td>${nf(tot)}</td><td>${KP === null ? '–' : nf(totp)}</td><td style="white-space:nowrap">${naikTxt(tot, KP === null ? null : totp)}</td></tr></tbody>`;
+      return `<tr data-r="${r}" style="cursor:pointer${sel !== 'ALL' && sel !== r ? ';opacity:.45' : ''}"><td><span class="rdot" style="background:${rv(r)}"></span>${rn(r)}</td>${adaKat ? KT.map(c => `<td>${k ? nf(k[c.key]) : '–'}</td>`).join('') : ''}<td><b>${t === null ? '–' : nf(t)}</b></td><td>${p === null ? '–' : nf(p)}</td><td style="white-space:nowrap">${t === null ? '–' : naikTxt(t, p)}</td></tr>`; }).join('') +
+    `<tr class="tot"><td>TOTAL</td>${adaKat ? KT.map(c => `<td>${nf(tk[c.key])}</td>`).join('') : ''}<td>${nf(tot)}</td><td>${KP === null ? '–' : nf(totp)}</td><td style="white-space:nowrap">${naikTxt(tot, KP === null ? null : totp)}</td></tr></tbody>`;
   document.querySelectorAll('#breg tbody tr[data-r]').forEach(tr => tr.onclick = () => setSel(tr.dataset.r));
   pasangUrut(document.getElementById('breg'));
 
@@ -1150,8 +1169,8 @@ function renderRekap() {
   if (!lbAda) { ls.textContent = `Rincian lokasi untuk ${namaK(KC)} belum ada di sumber (tersedia: ${Object.keys(D.lokasiBulan).map(m => BLN[m]).join(', ') || '–'}).`; lt.innerHTML = ''; lm.innerHTML = ''; return; }
   const lr = LB.slice().sort((a, b) => bandingUrut(URUT.l, a, b)), N = showAllLok ? lr.length : Math.min(10, lr.length);
   ls.textContent = TV ? `${judulK(KC)} · ${N} teratas dari ${lr.length} lokasi${pmL === null ? '' : ' · dibanding ' + namaK(pmL)}` : `${judulK(KC)} · ${lr.length} lokasi, urut dari ${KET_URUT[URUT.l.k]} ${URUT.l.d < 0 ? 'terbesar' : 'terkecil'} · klik judul kolom Total / ${pmL === null ? 'pembanding' : pendekK(pmL)} / Persentase untuk mengurutkan${pmL === null ? '' : ' (dibanding ' + namaK(pmL) + ')'}`;
-  lt.innerHTML = `<thead><tr><th>Lokasi</th><th>Regional</th>${CATS.map(c => `<th>${c.name}</th>`).join('')}${thUrut('l', 't', 'Total')}${thUrut('l', 'p', pmL === null ? (KC === 'W' ? 'Sebelumnya' : 'Bln lalu') : pendekK(pmL))}${thUrut('l', 'n', 'Persentase')}</tr></thead><tbody>` +
-    lr.slice(0, N).map(o => `<tr><td>${o.l}</td><td style="text-align:left"><span class="rdot" style="background:${rv(o.r)}"></span>${rn(o.r)}</td>${CATS.map(c => `<td>${nf(o[c.key])}</td>`).join('')}<td><b>${nf(o.t)}</b></td><td>${o.p === null ? '–' : nf(o.p)}</td><td style="white-space:nowrap">${naikTxt(o.t, o.p)}</td></tr>`).join('') + '</tbody>';
+  lt.innerHTML = `<thead><tr><th>Lokasi</th><th>Regional</th>${KT.map(c => `<th>${c.name}</th>`).join('')}${thUrut('l', 't', 'Total')}${thUrut('l', 'p', pmL === null ? (KC === 'W' ? 'Sebelumnya' : 'Bln lalu') : pendekK(pmL))}${thUrut('l', 'n', 'Persentase')}</tr></thead><tbody>` +
+    lr.slice(0, N).map(o => `<tr><td>${o.l}</td><td style="text-align:left"><span class="rdot" style="background:${rv(o.r)}"></span>${rn(o.r)}</td>${KT.map(c => `<td>${nf(o[c.key])}</td>`).join('')}<td><b>${nf(o.t)}</b></td><td>${o.p === null ? '–' : nf(o.p)}</td><td style="white-space:nowrap">${naikTxt(o.t, o.p)}</td></tr>`).join('') + '</tbody>';
   lm.innerHTML = lr.length > 10 ? `<button type="button" class="more" id="btnMore">${showAllLok ? 'Tampilkan 10 teratas saja' : 'Tampilkan semua ' + lr.length + ' lokasi'}</button>` : '';
   const bm = document.getElementById('btnMore'); if (bm) bm.onclick = () => { showAllLok = !showAllLok; renderRekap(); };
   pasangUrut(lt);
@@ -1541,7 +1560,7 @@ function renderNaik() {
     o.a[ai] = (o.a[ai] || 0) + d; o.l[li] = (o.l[li] || 0) + d;
   };
   if (W) WIN.fakta.forEach(([b, ai, wl, pi, n]) => { if (b < 2) tambah(b === 1, ai, WIN.lokMap[wl], WIN.params[pi].key, n); });   // b 2 = tanpa jam
-  else RAW.fakta.forEach(([m, ai, li, pi, n]) => { if (m === KC || m === KP) tambah(m === KP, ai, li, P[pi].key, n); });
+  else RAW.fakta.forEach(([m, ai, li, pi, n]) => { if ((m === KC || m === KP) && okEvt(P[pi].key)) tambah(m === KP, ai, li, P[pi].key, n); });
   const atas = obj => { let k = null, v = 0; for (const x in obj) if (obj[x] > v) { v = obj[x]; k = +x; } return k === null ? null : {k, v}; };
   const rows = P.filter(p => E[p.key] && (E[p.key].ini || E[p.key].lalu)).map(p => ({p, ...E[p.key], d: E[p.key].ini - E[p.key].lalu})).sort((a, b) => b.d - a.d);
   const mx = Math.max(1, ...rows.map(o => Math.abs(o.d))), naik = rows.filter(o => o.d > 0).length;
@@ -1565,7 +1584,7 @@ const pTxt = (t, y) => pctTxt(t, y).replace(/class="up"/, 'style="color:#b3261e;
 function halamanPdf() {
   const W = KC === 'W', pm = W ? KP : prevM(), kc = W ? 'W' : mon;
   const nv = (key, k) => !W ? nilai(key, k) : k === null ? null : ((D.nilaiW[key] || {W: 0, P: KP ? 0 : null})[k] ?? null);
-  const nk = (ck, k) => { let s0 = 0, ada = false; catParams(ck).forEach(p => { const v = nv(p.key, k); if (v !== null) { s0 += v; ada = true; } }); return ada ? s0 : null; };
+  const nk = (ck, k) => { let s0 = 0, ada = false; paramTampil(ck).forEach(p => { const v = nv(p.key, k); if (v !== null) { s0 += v; ada = true; } }); return ada ? s0 : null; };
   const lbl = k => k === null ? '–' : W ? pendekK(k) : B3[k];
   const tot = k => { if (k === null) return null; let s0 = 0, ada = false; CATS.forEach(c => { const v = nk(c.key, k); if (v !== null) { s0 += v; ada = true; } }); return ada ? s0 : null; };
   const akun = document.getElementById('akunNama').textContent || 'RTC';
@@ -1576,7 +1595,7 @@ function halamanPdf() {
     <div style="font-size:10.5px;font-weight:600;color:#5d665f;text-transform:uppercase;letter-spacing:.04em">${judul}</div>
     <div style="font-size:24px;font-weight:700;line-height:1.25;margin-top:2px">${cur === null ? '–' : nf(cur)}</div>
     <div style="font-size:10.5px;color:#5d665f">${pm === null ? 'Tanpa pembanding' : `${lbl(pm)}: ${prv === null ? '–' : nf(prv)} · ${pTxt(cur || 0, prv)}`}</div></div>`;
-  const tabelKat = c => { const ps = catParams(c.key);
+  const tabelKat = c => { const ps = paramTampil(c.key);
     return `<div style="flex:1;min-width:0;border:1px solid #e3e8e3;border-radius:12px;overflow:hidden">
       <div style="background:${c.color};color:#fff;font-size:11.5px;font-weight:700;padding:6px 10px;text-transform:uppercase">${c.name}</div>
       <table style="width:100%;border-collapse:collapse;font-size:10.5px"><colgroup><col style="width:42%"><col style="width:19%"><col style="width:16%"><col style="width:23%"></colgroup><thead><tr style="font-size:9px;text-transform:uppercase"><th style="text-align:left;padding:5px 8px">Parameter</th><th style="text-align:right;padding:5px 6px">${lbl(pm)}</th><th style="text-align:right;padding:5px 6px">${lbl(kc)}</th><th style="text-align:right;padding:5px 8px">Kenaikan</th></tr></thead><tbody>` +
@@ -1601,7 +1620,7 @@ function halamanPdf() {
   let judulRank, rank;
   if (selLok < 0 && sel === 'ALL') { judulRank = 'Peringkat Area'; rank = REG.map(r => ({n: rn(r), v: regTot(r, KC) || 0, w: getComputedStyle(document.documentElement).getPropertyValue('--r' + REG.indexOf(r)).trim()})).filter(o => o.v > 0).sort((a, b) => b.v - a.v).slice(0, 10); }
   else if (selLok < 0) { judulRank = 'Top 10 Lokasi'; rank = (D.lokasiBulan[KC] || []).filter(o => cocokReg(o.r) && o.t > 0).slice(0, 10).map(o => ({n: o.l, v: o.t})); }
-  else { judulRank = 'Top 10 Parameter'; rank = P.map(p => ({n: p.label, s: (CATS.find(c => c.key === p.kat) || {}).name, v: nv(p.key, kc) || 0, w: (CATS.find(c => c.key === p.kat) || {}).color})).filter(o => o.v > 0).sort((a, b) => b.v - a.v).slice(0, 10); }
+  else { judulRank = 'Top 10 Parameter'; rank = P.filter(p => okEvt(p.key)).map(p => ({n: p.label, s: (CATS.find(c => c.key === p.kat) || {}).name, v: nv(p.key, kc) || 0, w: (CATS.find(c => c.key === p.kat) || {}).color})).filter(o => o.v > 0).sort((a, b) => b.v - a.v).slice(0, 10); }
   const dg = {}; (D.drv || []).filter(r => r[0] === KC).forEach(r => { const k = r[4] + '|' + r[2], o = dg[k] || (dg[k] = {v: 0, n: r[4], l: r[2]}); o.v += r[5]; });   // nama sama di lokasi berbeda = orang berbeda
   const drv = Object.keys(dg).map(k => ({n: D.drvNama[dg[k].n], s: lokNama(dg[k].l), v: dg[k].v})).sort((a, b) => b.v - a.v).slice(0, TOP_DRIVER);
   const blok = (judul, isi, flex) => `<div style="flex:${flex || 1};min-width:0;border:1px solid #e3e8e3;border-radius:12px;padding:9px 12px"><div style="font-size:11.5px;font-weight:700;margin-bottom:6px">${judul}</div>${isi}</div>`;
@@ -1613,8 +1632,8 @@ function halamanPdf() {
       <div style="font-size:10.5px;opacity:.92;margin-top:3px">Cakupan: ${scope()} · Dibanding: ${banding} · Dicetak ${cetak}${tj}</div></div>
     <div style="background:#fff;border-radius:10px;padding:7px 12px;display:flex;align-items:center;gap:10px;flex:none">${logo}</div></div>
   <div style="flex:1;display:flex;flex-direction:column;gap:10px;padding:12px 24px 16px;min-height:0">
-    <div style="display:flex;gap:10px">${kotak('Total semua kategori', '#1b1f1d', tot(kc), tot(pm))}${CATS.map(c => kotak(c.name, c.color, nk(c.key, kc), pm === null ? null : nk(c.key, pm))).join('')}</div>
-    <div style="display:flex;gap:10px;align-items:flex-start">${CATS.map(tabelKat).join('')}</div>
+    <div style="display:flex;gap:10px">${kotak('Total semua kategori', '#1b1f1d', tot(kc), tot(pm))}${katTampil().map(c => kotak(c.name, c.color, nk(c.key, kc), pm === null ? null : nk(c.key, pm))).join('')}</div>
+    <div style="display:flex;gap:10px;align-items:flex-start">${katTampil().map(tabelKat).join('')}</div>
     <div style="display:flex;gap:10px;flex:1;min-height:0">${blok(judulGrafik, grafik, 1.35)}${blok(judulRank + ' — ' + lbl(kc), daftar(rank, '#4a7a53'))}${blok('Top ' + TOP_DRIVER + ' Driver — ' + lbl(kc), daftar(drv, '#c0392b'))}</div>
   </div>
 </div>`;
@@ -1669,12 +1688,12 @@ const URUT_EVENT = ['OVER SPEED', 'HARSH BRAKING', 'HARSH ACCELERATION', 'HARSH 
   'MICROSLEEP', 'MENGUAP', 'MEROKOK / VAPE', 'MENGGUNAKAN TELEPON', 'DISTRACTION MENGEMUDI', 'SEAT BELT'];
 function dataEvent() {
   const W = KC === 'W', A = RAW.areas, ur = p => { const i = URUT_EVENT.indexOf(p.key.toUpperCase()); return i < 0 ? 99 + P.indexOf(p) : i; };
-  const ps = P.slice().sort((a, b) => ur(a) - ur(b));
+  const ps = P.filter(p => okEvt(p.key)).sort((a, b) => ur(a) - ur(b));
   if (selLok < 0) {   // Command Center: baris = lokasi di area ini
     const V = {}, T = {};
     const add = (li, pi, n) => { if (li < 0 || pi < 0) return; const o = V[li] || (V[li] = {}); o[pi] = (o[pi] || 0) + n; T[li] = (T[li] || 0) + n; };
     if (W) WIN.fakta.forEach(([b, ai, wl, pi, n]) => { if (!b && cocokReg(A[ai])) add(WIN.lokMap[wl], WIN.pMap[pi], n); });
-    else RAW.fakta.forEach(([m, ai, li, pi, n]) => { if (m === mon && cocokReg(A[ai])) add(li, pi, n); });
+    else RAW.fakta.forEach(([m, ai, li, pi, n]) => { if (m === mon && cocokReg(A[ai]) && okEvt(P[pi].key)) add(li, pi, n); });
     const lok = Object.keys(V).map(Number).sort((a, b) => T[b] - T[a] || lokNama(a).localeCompare(lokNama(b)));
     return {baris: 'Lokasi', ev: ps.map(p => { const pi = P.indexOf(p), rows = lok.map(li => ({n: lokNama(li), v: (V[li] || {})[pi] || 0})).filter(r => r.v > 0).sort((a, b) => b.v - a.v);
       return {p, rows, total: rows.reduce((s0, r) => s0 + r.v, 0)}; })};
