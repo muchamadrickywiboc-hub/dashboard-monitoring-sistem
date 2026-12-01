@@ -833,9 +833,13 @@ function dataWaktu_(m, d, s, h, d2, cmp) {
   const folder = DriveApp.getFolderById(CFG.FOLDER_ID), S = sumberBulan_(folder), src = S.perBulan[m] || [];
   if (!S.atur || !src.length) return kosongW('Data jam ' + BULAN[m] + ' belum ada.');
   const peta = bacaPemetaan(nilaiSheet(SpreadsheetApp.open(S.atur), 'Pemetaan') || []);
-  const J = jamBulan_(folder, m, src, peta);   // Sum_Jam & Sum_AMT_Jam di file Summary bulan itu
-  if (!J.EJ.length) return kosongW('Data jam ' + BULAN[m] + ' belum ada.');
-  tMaks = J.EJ.reduce((a, e) => Math.max(a, e[0]), 1);
+  // tanggal yang perlu dibaca per bulan (dari file Tarikan hanya baris tanggal itu; null = sebulan penuh).
+  // +1 hari di akhir rentang: Shift 3 (jam 00.00-07.00) ikut tanggal sebelumnya.
+  const hariCmp = mm => { if (!cmp) return null; const o = {}; for (let t = 1; t <= 31; t++) { const x = ordTgl_(mm, t); if ((x >= cmp.oa && x <= cmp.ob) || (x - 1 >= cmp.oa && x - 1 <= cmp.ob)) o[t] = 1; } return o; };
+  const hariM = d ? Object.assign(hariRentang_(d, d2 + 1), hariCmp(m) || {}) : null;
+  const J = jamBulan_(folder, m, src, peta, false, hariM);   // Sum_Jam & Sum_AMT_Jam di file Summary bulan itu
+  if (!J.ada) return kosongW('Data jam ' + BULAN[m] + ' belum ada.');
+  tMaks = Math.max(J.EJ.reduce((a, e) => Math.max(a, e[0]), 1), J.tMaks || 0);
   const okJam = j => (h < 0 || j === h) && (!s || diShift(j, s));
   const geser = (j) => s && SHIFT[s][0] > SHIFT[s][1] && j >= 0 && j < SHIFT[s][1] ? 1 : 0;   // Shift 3: jam 00.00-07.00 ikut tanggal sebelumnya
   // kode: 0 = jendela terpilih, 1 = pembanding, 2 / 3 = event tanpa jam di tanggal terpilih / pembanding (tidak bisa disaring per jam;
@@ -854,13 +858,13 @@ function dataWaktu_(m, d, s, h, d2, cmp) {
   pakai(J, m, 0);
   let adaPrev = false;
   if (!cmp) {
-    const srcP = m > 0 ? (S.perBulan[m - 1] || []) : [], JP = srcP.length ? jamBulan_(folder, m - 1, srcP, peta) : { EJ: [], AJ: [] };
-    pakai(JP, m, 1); adaPrev = JP.EJ.length > 0;
+    const srcP = m > 0 ? (S.perBulan[m - 1] || []) : [], JP = srcP.length ? jamBulan_(folder, m - 1, srcP, peta, false, hariRentang_(d || 1, (d ? d2 : tMaks) + 1)) : { EJ: [], AJ: [], ada: false };
+    pakai(JP, m, 1); adaPrev = JP.ada;
   } else {
     // bulan-bulan yang dicakup rentang pembanding (Shift 3: jam 00.00-07.00 sehari sesudah tanggal terakhir ikut tanggal terakhir)
     const akhir = cmp.mb + (s && SHIFT[s][0] > SHIFT[s][1] && new Date(Date.UTC(CFG.TAHUN, cmp.mb + 1, 0)).getUTCDate() === +cmp.b.slice(8, 10) ? 1 : 0);
     for (let mm = cmp.ma; mm <= Math.min(11, akhir); mm++) {
-      const X = mm === m ? J : (S.perBulan[mm] || []).length ? jamBulan_(folder, mm, S.perBulan[mm], peta) : null;
+      const X = mm === m ? J : (S.perBulan[mm] || []).length ? jamBulan_(folder, mm, S.perBulan[mm], peta, false, hariCmp(mm)) : null;
       if (!X || !X.EJ.length) continue;
       const n0 = EV.length; pakai(X, mm, 1); if (EV.length > n0) adaPrev = true;
     }
@@ -1148,9 +1152,44 @@ function dataBulan_(folder, m, src, peta, belum, tulis, hanyaEvent) {
 }
 
 /** Data per jam satu bulan untuk filter waktu: dari Summary bila segar, selain itu dari file sumber. EJ / AJ: lihat bacaJamSumber_. */
-function jamBulan_(folder, m, src, peta, hanyaEvent) {   // hanyaEvent: AJ tidak dibaca (Laporan Per 4 Jam), jauh lebih cepat
+// hanyaEvent: AJ tidak dibaca (Laporan Per 4 Jam), jauh lebih cepat.
+// hari ({tanggal: 1}, boleh kosong = sebulan): bila dibaca dari file Tarikan, hanya baris tanggal-tanggal itu yang dibaca (filter waktu & Laporan Per 4 Jam);
+// dari Summary atau file Jam tetap sebulan penuh. Pemanggil hanya boleh memakai baris tanggal yang diminta.
+// ada: bulan itu punya data jam (saat dibaca sebagian: kolom Tanggal sheet Event Jam punya baris bulan itu).
+function jamBulan_(folder, m, src, peta, hanyaEvent, hari) {
   const S = cariSummary_(folder, m, src, peta, false);
-  return (S.segar && bacaJamSummary_(S.ss, peta, hanyaEvent)) || bacaJamSumber_(folder, m, src, peta, hanyaEvent);
+  const x = (S.segar && bacaJamSummary_(S.ss, peta, hanyaEvent)) || bacaJamSumber_(folder, m, src, peta, hanyaEvent, hari);
+  if (x.ada === undefined) x.ada = x.EJ.length > 0;
+  return x;
+}
+/** Hari {tanggal: 1} untuk tanggal a s/d b (dibatasi 1-31). */
+function hariRentang_(a, b, ke) { const o = ke || {}; for (let t = Math.max(1, a); t <= Math.min(31, b); t++) o[t] = 1; return o; }
+
+/**
+ * Seperti nilaiSheet, tetapi bila hari diisi hanya judul + baris yang kolom A (Tanggal)-nya bulan m dan tanggalnya ada di hari.
+ * Kolom Tanggal dibaca dulu untuk mencari barisnya, lalu hanya blok baris itu yang dibaca (sheet Event Jam / AMT Jam bisa ratusan ribu baris).
+ * info.ada = true bila sheet punya baris bulan m; info.tMaks = tanggal terakhir bulan m yang ada barisnya (tanggal yang belum terjadi tidak dihitung).
+ * Bila hampir sebulan diminta (>= 28 tanggal), dibaca sebulan penuh seperti nilaiSheet (lebih cepat daripada mencari baris).
+ */
+function nilaiSheetTgl_(ss, nama, m, hari, info) {
+  if (!hari || Object.keys(hari).length >= 28) return nilaiSheet(ss, nama);
+  const sh = ss.getSheets().filter(x => teks(x.getName()).toUpperCase() === nama.toUpperCase())[0];
+  if (!sh) return null;
+  const nr = sh.getLastRow(), nc = Math.max(sh.getLastColumn(), 1), out = [sh.getRange(1, 1, 1, nc).getValues()[0]];
+  if (nr < 2) return out;
+  const memo = {}, tgOf = v => { const k = v instanceof Date ? 'D' + v.getTime() : 'S' + v; return k in memo ? memo[k] : (memo[k] = tanggalTeks(v)); };
+  const cocok = v => { const tg = tgOf(v); return !!tg && tg.m === m && !!hari[tg.d]; };
+  const A = sh.getRange(2, 1, nr - 1, 1).getValues(), hi = hariIni_(), mh = +hi.slice(5, 7) - 1, dMaks = +hi.slice(0, 4) !== CFG.TAHUN ? (+hi.slice(0, 4) > CFG.TAHUN ? 31 : 0) : m < mh ? 31 : m > mh ? 0 : +hi.slice(8, 10);
+  let blok = [], s0 = -1;
+  for (let i = 0; i <= A.length; i++) {
+    const ok = i < A.length && cocok(A[i][0]);
+    if (info && i < A.length) { const tg = tgOf(A[i][0]); if (tg && tg.m === m) { info.ada = true; if (tg.d <= dMaks && tg.d > (info.tMaks || 0)) info.tMaks = tg.d; } }
+    if (ok && s0 < 0) s0 = i;
+    if (!ok && s0 >= 0) { const b = blok[blok.length - 1]; if (b && s0 - b[1] < 1000) b[1] = i; else blok.push([s0, i]); s0 = -1; }   // blok berdekatan digabung
+  }
+  if (blok.length > 40) blok = [[blok[0][0], blok[blok.length - 1][1]]];
+  blok.forEach(([a, b]) => sh.getRange(a + 2, 1, b - a, nc).getValues().forEach(r => { if (cocok(r[0])) out.push(r); }));
+  return out;
 }
 
 /** true bila sumber bulan ini punya jam kejadian: file "Jam <nn> ..." (tanggal sebelum mulai tarikan) atau sheet Event Jam di file Tarikan. */
@@ -1163,9 +1202,10 @@ function adaJamSumber_(folder, m, src) {
  * Event & AMT per tanggal x jam satu bulan dari file sumber: "Jam <nn> ....json.gz" untuk tanggal sebelum mulai tarikan, sheet Event Jam / AMT Jam
  * file Tarikan sesudahnya. EJ: [tanggal, jam (-1 = tanpa jam), area, lokasi, parameter, jumlah]; AJ: [tanggal, jam, area, lokasi, nama, parameter, jumlah].
  */
-function bacaJamSumber_(folder, m, src, peta, hanyaEvent) {
+function bacaJamSumber_(folder, m, src, peta, hanyaEvent, hari) {
   const EJ = [], AJ = [], kasus = c => { const x = peta.kasus[normKasus(c)]; return x && x.k !== 'LAIN' ? x.p : null; };
   const fJam = m <= BULAN_MULAI_TARIKAN ? fileJam_(folder, m) : null;
+  const H = fJam ? null : hari, info = {};   // bulan dengan file Jam: tetap sebulan penuh
   if (fJam) {
     const J = bacaJam_(fJam), ks = J.kasus.map(kasus), area = J.area.map(areaNorm);
     Object.keys(J.d).forEach(t => {
@@ -1178,7 +1218,7 @@ function bacaJamSumber_(folder, m, src, peta, hanyaEvent) {
   }
   src.filter(o => o.tarikan).forEach(o => {
     const ss = SpreadsheetApp.open(o.f);
-    const vEJ = nilaiSheet(ss, 'Event Jam') || [], kEJ = kolTarikan_(vEJ[0]), vAJ = hanyaEvent ? [] : nilaiSheet(ss, 'AMT Jam') || [], kAJ = kolTarikan_(vAJ[0]);
+    const vEJ = nilaiSheetTgl_(ss, 'Event Jam', m, H, info) || [], kEJ = kolTarikan_(vEJ[0]), vAJ = hanyaEvent ? [] : nilaiSheetTgl_(ss, 'AMT Jam', m, H) || [], kAJ = kolTarikan_(vAJ[0]);
     vEJ.slice(1).forEach(r => {
       const tg = tanggalTeks(r[0]), p = kasus(r[4]), n = angka(r[5]) || 0;
       if (tg && tg.m === m && p && n && dariTarikan_(tg, r[2]) && !anomali_(r[2], tg.m, tg.d)) EJ.push([tg.d, +r[1], areaNorm(r[2]), teks(r[3]).toUpperCase(), p, n, kEJ.pj >= 0 ? projNorm_(r[kEJ.pj]) : '']);
@@ -1188,7 +1228,8 @@ function bacaJamSumber_(folder, m, src, peta, hanyaEvent) {
       if (tg && tg.m === m && p && n && nama && dariTarikan_(tg, r[2]) && !anomali_(r[2], tg.m, tg.d)) AJ.push([tg.d, +r[1], areaNorm(r[2]), teks(r[3]).toUpperCase(), nama, p, n, kAJ.pj >= 0 ? projNorm_(r[kAJ.pj]) : '']);
     });
   });
-  return { EJ: EJ, AJ: AJ };
+  // dibaca sebagian: ada / tMaks dari kolom Tanggal (sebulan penuh: dari baris EJ, lihat jamBulan_ & dataWaktu_)
+  return H && info.ada !== undefined ? { EJ: EJ, AJ: AJ, ada: EJ.length > 0 || !!info.ada, tMaks: info.tMaks } : { EJ: EJ, AJ: AJ };
 }
 
 /** Baris Event & AMT satu bulan langsung dari file Data / Tarikan (aturan tanggal mulai tarikan per area seperti biasa). */
@@ -1414,7 +1455,9 @@ function tulisSummary_(ss, sf, m, x, j, peta, src, tanda) {
 
 /** Tanda sumber: berubah bila file sumber, sheet Pemetaan, atau tanggal mulai tarikan berubah. */
 /** Hari ini (Asia/Jakarta) sebagai yyyy-mm-dd. */
-const hariIni_ = () => Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
+// diingat 1 menit: anomali_ memanggilnya untuk setiap baris data (ratusan ribu kali saat file Tarikan dibaca)
+let HARI_INI_ = null;
+const hariIni_ = () => { const n = Date.now(); if (!HARI_INI_ || n - HARI_INI_.w > 60000) HARI_INI_ = { w: n, v: Utilities.formatDate(new Date(n), 'Asia/Jakarta', 'yyyy-MM-dd') }; return HARI_INI_.v; };
 /** true bila tanggal (bulan 0-11, tanggal) belum terjadi (sesudah hari ini) atau termasuk CFG.TANGGAL_ANOMALI area itu. */
 function anomali_(area, m, d) {
   const t = CFG.TAHUN + '-' + ('0' + (m + 1)).slice(-2) + '-' + ('0' + d).slice(-2), L = (CFG.TANGGAL_ANOMALI || {})[teks(area).toUpperCase()];

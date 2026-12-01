@@ -208,7 +208,7 @@ function lhPer4Jam(token, tanggal, area, lokasi) {
 
 /**
  * Event per jam satu tanggal untuk Laporan Per 4 Jam, semua area & lokasi: [[jam, area, lokasi, baris L4_EVENT, jumlah], ...], disimpan per tanggal di cache (gzip).
- * Bulan dengan file Tarikan: hanya baris tanggal yang diminta yang dibaca dari sheet Event Jam (kolom Tanggal dibaca dulu untuk mencari barisnya).
+ * Bulan dengan file Tarikan: hanya baris tanggal yang diminta yang dibaca dari sheet Event Jam (lihat jamBulan_ / nilaiSheetTgl_ di Kode.gs).
  * Sebelumnya seluruh Event Jam satu bulan (ratusan ribu baris) dibaca setiap data berubah, yaitu hampir tiap 15 menit, sehingga laporan lama terbuka.
  * Bulan dengan file "Jam <nn> ..." (sebelum tarikan) tetap dibaca sebulan sekaligus seperti biasa.
  */
@@ -234,8 +234,8 @@ function l4Siapkan_(daftar, ctx) {
     const t0 = Date.now(), hari = kurang[m];
     l4Konteks_(ctx);
     const src = ctx.S.perBulan[m] || [];
-    const B = !src.length ? {} : m <= BULAN_MULAI_TARIKAN && fileJam_(ctx.folder, m) ? l4Bulan_(m, src, ctx) : l4Tarikan_(m, hari, src, ctx);
-    // bulan sebelum tarikan: semua tanggalnya ikut disimpan, tarikan: hanya tanggal yang diminta
+    // file Tarikan: hanya baris tanggal yang diminta; Summary / file Jam: sebulan penuh (semua tanggalnya ikut disimpan)
+    const B = !src.length ? {} : l4Bulan_(m, src, ctx, hari);
     const simpan = Object.assign({}, hari); Object.keys(B).forEach(d => { simpan[d] = 1; });
     Object.keys(simpan).forEach(d => { ctx.H[m + '_' + d] = B[d] || []; simpanCache_(zip_(JSON.stringify(B[d] || [])), kunciL4Hari_(m, +d), L4_CACHE_DETIK); });
     Logger.log('Laporan Per 4 Jam ' + BULAN[m] + ' tanggal ' + Object.keys(hari).join(',') + ': ' + (Date.now() - t0) + ' ms.');
@@ -257,35 +257,10 @@ function l4Tambah_(T, e, brs) {
   (T[k] || (T[k] = [e[0], jam, e[2], e[3], i, 0]))[5] += e[5];
 }
 function l4Kelompok_(T) { const B = {}; Object.keys(T).forEach(k => { const x = T[k]; (B[x[0]] = B[x[0]] || []).push(x.slice(1)); }); return B; }
-/** Seluruh data jam satu bulan (file Jam / Summary / Tarikan) -> {tanggal: baris}. */
-function l4Bulan_(m, src, ctx) {
+/** Data jam satu bulan -> {tanggal: baris}; hari: tanggal yang diminta (lihat jamBulan_). */
+function l4Bulan_(m, src, ctx, hari) {
   const T = {};
-  jamBulan_(ctx.folder, m, src, ctx.peta, true).EJ.forEach(e => l4Tambah_(T, e, ctx.brs));
-  return l4Kelompok_(T);
-}
-/** Tanggal tertentu dari sheet Event Jam file Tarikan (aturan sama dengan bacaJamSumber_) -> {tanggal: baris}. */
-function l4Tarikan_(m, hari, src, ctx) {
-  const T = {}, peta = ctx.peta, kasus = c => { const x = peta.kasus[normKasus(c)]; return x && x.k !== 'LAIN' ? x.p : null; };
-  const memo = {}, tgOf = v => { const s = v instanceof Date ? v.toISOString() + v.getTime() : String(v); return s in memo ? memo[s] : (memo[s] = tanggalTeks(v)); };
-  const cocok = v => { const tg = tgOf(v); return !!tg && tg.m === m && !!hari[tg.d]; };
-  src.filter(o => o.tarikan).forEach(o => {
-    const sh = SpreadsheetApp.open(o.f).getSheets().filter(x => teks(x.getName()).toUpperCase() === 'EVENT JAM')[0];
-    const n = sh ? sh.getLastRow() - 1 : 0;
-    if (n < 1) return;
-    const A = sh.getRange(2, 1, n, 1).getValues();
-    // blok baris berurutan yang tanggalnya diminta; blok yang berdekatan digabung supaya jumlah pembacaan sedikit
-    let blok = [], s0 = -1;
-    for (let i = 0; i <= n; i++) {
-      const ok = i < n && cocok(A[i][0]);
-      if (ok && s0 < 0) s0 = i;
-      if (!ok && s0 >= 0) { const b = blok[blok.length - 1]; if (b && s0 - b[1] < 1000) b[1] = i; else blok.push([s0, i]); s0 = -1; }
-    }
-    if (blok.length > 40) blok = [[blok[0][0], blok[blok.length - 1][1]]];
-    blok.forEach(([a, b]) => sh.getRange(a + 2, 1, b - a, 6).getValues().forEach(r => {
-      const tg = tgOf(r[0]), p = kasus(r[4]), n = angka(r[5]) || 0;
-      if (tg && tg.m === m && hari[tg.d] && p && n && dariTarikan_(tg, r[2]) && !anomali_(r[2], tg.m, tg.d)) l4Tambah_(T, [tg.d, +r[1], areaNorm(r[2]), teks(r[3]).toUpperCase(), p, n], ctx.brs);
-    }));
-  });
+  jamBulan_(ctx.folder, m, src, ctx.peta, true, hari).EJ.forEach(e => l4Tambah_(T, e, ctx.brs));
   return l4Kelompok_(T);
 }
 /** Dipanggil panaskanLH_: hari ini, kemarin, dan lusa kemarin (WIB) disiapkan sebelum ada yang membuka laporan. */
