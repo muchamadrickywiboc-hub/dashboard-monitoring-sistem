@@ -291,6 +291,8 @@ dialog::backdrop{background:rgba(20,30,25,.45)}
 .j4leg i.ln{height:2px}
 .j4note{font-size:12px;color:var(--muted)}
 .j4salin{display:flex;flex-direction:column;gap:8px}
+.j4basi .j4salin{display:none}
+.j4basi .loading{margin-bottom:12px}
 .j4salin label{font-size:12.5px;font-weight:600;color:var(--ink-2);display:flex;flex-direction:column;gap:4px}
 .j4salin input,.j4salin textarea{font:13px var(--f-ui);color:var(--ink);border:1px solid var(--axis);border-radius:8px;padding:8px 10px;width:100%}
 .j4salin textarea{min-height:300px;resize:vertical;white-space:pre;font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
@@ -1119,7 +1121,7 @@ const $ = id => document.getElementById(id);
 const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
 const nf = n => Math.round(n || 0).toLocaleString('id-ID');
 const judul = s => String(s || '').toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/\b(It|Ft|Tbbm|Tlpg|Dppu|Mor|Ii|Iii|Iv|Vi|Vii|Viii)\b/g, x => x.toUpperCase());
-const simpanToken = t => { try { t ? localStorage.setItem(SIMPAN, t) : localStorage.removeItem(SIMPAN); } catch (e) { /* tanpa penyimpanan */ } };
+const simpanToken = t => { try { t ? localStorage.setItem(SIMPAN, t) : localStorage.removeItem(SIMPAN); } catch (e) { /* tanpa penyimpanan */ } if (!t) hapusSimpan4(); };   // keluar: hasil laporan yang disimpan ikut dihapus
 const run = (fn, ...a) => new Promise((ok, bad) => google.script.run.withSuccessHandler(ok).withFailureHandler(bad)[fn](...a));
 const pesan = e => e && e.message ? e.message : String(e);
 function tglPanjang(t) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t || ''); return m ? `${+m[3]} ${BLN[+m[2] - 1]} ${m[1]}` : ''; }
@@ -1359,13 +1361,40 @@ function pasangSalin4(R, per) {
   };
 }
 let MINTA4 = 0, J4_PER = null;
+/* Hasil terakhir per tanggal / area / lokasi disimpan di perangkat (paling banyak J4_SIMPAN_MAKS, umur J4_SIMPAN_JAM jam).
+   Saat laporan dibuka lagi, hasil itu langsung tampil dengan tanda "sedang memperbarui"; salin teks, PDF, dan JPG baru aktif
+   setelah data terbaru dari server tiba, jadi yang diekspor / disalin selalu data terbaru. */
+const J4_SIMPAN = 'j4c|', J4_SIMPAN_MAKS = 12, J4_SIMPAN_JAM = 24;
+function ambil4(k) {
+  try { const o = JSON.parse(localStorage.getItem(J4_SIMPAN + k) || 'null'); return o && Date.now() - o.w < J4_SIMPAN_JAM * 36e5 ? o : null; } catch (e) { return null; }
+}
+function simpan4(k, j) {
+  try {
+    localStorage.setItem(J4_SIMPAN + k, JSON.stringify({w: Date.now(), j}));
+    const ks = []; for (let i = 0; i < localStorage.length; i++) { const x = localStorage.key(i); if (x && x.indexOf(J4_SIMPAN) === 0) ks.push(x); }
+    if (ks.length > J4_SIMPAN_MAKS) ks.map(x => { let w = 0; try { w = JSON.parse(localStorage.getItem(x)).w || 0; } catch (e) { /* rusak: dibuang dulu */ } return [w, x]; })
+      .sort((a, b) => a[0] - b[0]).slice(0, ks.length - J4_SIMPAN_MAKS).forEach(([, x]) => localStorage.removeItem(x));
+  } catch (e) { /* tanpa penyimpanan */ }
+}
+function hapusSimpan4() {
+  try { const ks = []; for (let i = 0; i < localStorage.length; i++) { const x = localStorage.key(i); if (x && x.indexOf(J4_SIMPAN) === 0) ks.push(x); } ks.forEach(x => localStorage.removeItem(x)); } catch (e) { /* tanpa penyimpanan */ }
+}
 function tampil4() {
   const t = $('fTgl').value; if (!t) return;
-  const id = ++MINTA4;
+  const id = ++MINTA4, kunci = [t, $('fArea').value, $('fLok').value].join('|');
   $('tSub').textContent = 'Per 4 jam · ' + tglPanjang(t) + ' · ' + ($('fLok').value ? judul($('fLok').value) : $('fArea').value ? judul($('fArea').value) : 'Nasional');
   $('isi').innerHTML = '<div class="loading"><span class="spin"></span>Menyiapkan laporan per 4 jam…</div>'; $('btnPdf').disabled = true; $('btnJpg').hidden = false; $('btnJpg').disabled = true;
+  J4_R = null;   // tombol Rentang / JPG tidak memakai hasil lama
+  const lama = ambil4(kunci);
+  if (lama) {
+    try {
+      const jam = new Date(lama.w).toLocaleTimeString('id-ID', {hour: '2-digit', minute: '2-digit'});
+      $('isi').innerHTML = `<div class="j4basi"><div class="loading"><span class="spin"></span>Menampilkan data terakhir (diambil pukul ${jam}). Sedang memperbarui ke data terbaru…</div>${gambar4(JSON.parse(lama.j))}</div>`;
+    } catch (e) { $('isi').innerHTML = '<div class="loading"><span class="spin"></span>Menyiapkan laporan per 4 jam…</div>'; }
+  }
   run('lhPer4Jam', TOKEN, t, $('fArea').value, $('fLok').value).then(j => {
     if (id !== MINTA4) return;
+    simpan4(kunci, j);
     const R = J4_R = JSON.parse(j); $('isi').innerHTML = gambar4(R); if (R.jamAkhir >= 0) pasangSalin4(R, J4_PER);
     LAP = {mode: 'per4jam', periode: t, area: R.area || '', lokasi: R.lokasi || R.area || 'Nasional', baris: R.lokasi ? 'Lokasi' : 'Area'};
     $('btnPdf').disabled = false; $('btnJpg').disabled = R.jamAkhir < 0;
