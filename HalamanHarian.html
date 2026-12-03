@@ -1565,6 +1565,7 @@ function grafikLokasiEvent(lok, total, nama, kini, lalu) {
 function trenLokasi(L) {
   const T = L.tren, bln = L.mode === 'bulanan', nama = x => esc(L.baris === 'Area' ? x : judul(x)), baris = L.baris.toLowerCase();
   const kini = labelPer(L.periode), lalu = T.lalu ? labelPer(T.lalu) : 'Sebelumnya';
+  const panjang = t => (/^\d{4}-\d{2}$/.test(t || '') ? blnPanjang(t) : tglPanjang(t)) || t, kiniP = panjang(L.periode), laluP = T.lalu ? panjang(T.lalu) : '';
   const ev = L.panel.map((p, k) => {
     const lok = T.rows.map((r, i) => ({n: r.n, h: r.h[k] || [], a: p.rows[i] ? p.rows[i].v : 0, b: r.l[k] || 0}))
       .map(o => Object.assign(o, {t: o.h.reduce((s, v) => s + v, 0)})).filter(o => o.a || o.b || o.t).sort((x, y) => y.a - x.a || y.b - x.b || x.n.localeCompare(y.n));
@@ -1575,7 +1576,7 @@ function trenLokasi(L) {
   const kartu = ada.map(e => {
     const d = e.a - e.b, kelas = !T.lalu || !d ? 'tetap' : d > 0 ? 'naik' : 'turun';
     const badge = !T.lalu ? '–' : !e.b ? (e.a ? 'baru' : '0%') : (d > 0 ? '▲ ' : d < 0 ? '▼ ' : '') + (Math.abs(d) / e.b * 100).toLocaleString('id-ID', {maximumFractionDigits: 1}) + '%';
-    return '<div class="trcard"><div class="trh"><div><b>' + esc(e.p.grafik) + '</b><small><span class="trtot">Total ' + esc(kini) + ': ' + nf(e.a) + ' event</span>' + (T.lalu ? ' · ' + esc(lalu) + ': ' + nf(e.b) : '') + '</small></div><span class="chg ' + kelas + '">' + badge + '</span></div>' +
+    return '<div class="trcard"><div class="trh"><div><b>' + esc(e.p.grafik) + '</b><small><span class="trtot">Total ' + esc(kiniP) + ': ' + nf(e.a) + ' event</span>' + (T.lalu ? ' · dibanding ' + esc(laluP) + ': ' + nf(e.b) + ' event' : '') + '</small></div><span class="chg ' + kelas + '">' + badge + '</span></div>' +
       '<div class="trchart">' + grafikLokasiEvent(e.lok, e.a, nama, kini, T.lalu ? lalu : '') + '</div></div>';
   }).join('');
   const nol = ev.length - ada.length;
