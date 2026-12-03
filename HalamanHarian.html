@@ -1564,20 +1564,18 @@ function grafikLokasiEvent(lok, total, nama, kini, lalu) {
 // Tren & parameter per jenis event: satu kartu per jenis event (grafik + tabel lokasi kini vs sebelumnya)
 function trenLokasi(L) {
   const T = L.tren, bln = L.mode === 'bulanan', nama = x => esc(L.baris === 'Area' ? x : judul(x)), baris = L.baris.toLowerCase();
-  const kini = labelPer(L.periode), lalu = T.lalu ? labelPer(T.lalu) : 'Sebelumnya';
-  const panjang = t => (/^\d{4}-\d{2}$/.test(t || '') ? blnPanjang(t) : tglPanjang(t)) || t, kiniP = panjang(L.periode), laluP = T.lalu ? panjang(T.lalu) : '';
+  // tanpa pembanding: kartu hanya menampilkan periode yang difilter
+  const kini = labelPer(L.periode), kiniP = (/^\d{4}-\d{2}$/.test(L.periode || '') ? blnPanjang(L.periode) : tglPanjang(L.periode)) || kini;
   const ev = L.panel.map((p, k) => {
     const lok = T.rows.map((r, i) => ({n: r.n, h: r.h[k] || [], a: p.rows[i] ? p.rows[i].v : 0, b: r.l[k] || 0}))
-      .map(o => Object.assign(o, {t: o.h.reduce((s, v) => s + v, 0)})).filter(o => o.a || o.b || o.t).sort((x, y) => y.a - x.a || y.b - x.b || x.n.localeCompare(y.n));
-    return {p, lok, a: lok.reduce((s, o) => s + o.a, 0), b: lok.reduce((s, o) => s + o.b, 0)};
+      .map(o => Object.assign(o, {t: o.h.reduce((s, v) => s + v, 0)})).filter(o => o.a || o.t).sort((x, y) => y.a - x.a || x.n.localeCompare(y.n));
+    return {p, lok, a: lok.reduce((s, o) => s + o.a, 0)};
   });
-  const ada = ev.filter(e => e.lok.length).sort((x, y) => y.a - x.a || y.b - x.b);
+  const ada = ev.filter(e => e.lok.length).sort((x, y) => y.a - x.a);
   if (!ada.length) return '<div class="kosong">Belum ada event pada periode ini.</div>';
   const kartu = ada.map(e => {
-    const d = e.a - e.b, kelas = !T.lalu || !d ? 'tetap' : d > 0 ? 'naik' : 'turun';
-    const badge = !T.lalu ? '–' : !e.b ? (e.a ? 'baru' : '0%') : (d > 0 ? '▲ ' : d < 0 ? '▼ ' : '') + (Math.abs(d) / e.b * 100).toLocaleString('id-ID', {maximumFractionDigits: 1}) + '%';
-    return '<div class="trcard"><div class="trh"><div><b>' + esc(e.p.grafik) + '</b><small><span class="trtot">Total ' + esc(kiniP) + ': ' + nf(e.a) + ' event</span>' + (T.lalu ? ' · dibanding ' + esc(laluP) + ': ' + nf(e.b) + ' event' : '') + '</small></div><span class="chg ' + kelas + '">' + badge + '</span></div>' +
-      '<div class="trchart">' + grafikLokasiEvent(e.lok, e.a, nama, kini, T.lalu ? lalu : '') + '</div></div>';
+    return '<div class="trcard"><div class="trh"><div><b>' + esc(e.p.grafik) + '</b><small><span class="trtot">Total ' + esc(kiniP) + ': ' + nf(e.a) + ' event</span></small></div></div>' +
+      '<div class="trchart">' + grafikLokasiEvent(e.lok, e.a, nama, kini, '') + '</div></div>';
   }).join('');
   const nol = ev.length - ada.length;
   return '<div class="trgrid">' + kartu + '</div>' + (nol ? '<div class="trket">' + nol + ' jenis event lain tidak terjadi pada periode ini.</div>' : '');
