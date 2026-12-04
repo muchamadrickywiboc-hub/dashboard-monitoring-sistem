@@ -108,7 +108,7 @@ function hapusCache() {
 }
 
 /** Versi data untuk kunci cache per tanggal/jam dan Laporan Harian: diganti setiap data berubah, jadi cache lama tidak terpakai lagi. */
-const VERSI_KODE = '2026-11-06d';   // ubah setiap kali cara hitung berubah, supaya cache lama otomatis dibangun ulang
+const VERSI_KODE = '2026-12-04a';   // ubah setiap kali cara hitung berubah, supaya cache lama otomatis dibangun ulang
 function versiData_() { return (PropertiesService.getScriptProperties().getProperty('VERSI_DATA') || '0') + '|' + VERSI_KODE + '|' + hariIni_(); }   // berganti tiap hari: tanggal yang baru lewat ikut dihitung
 function gantiVersiData_() { PropertiesService.getScriptProperties().setProperty('VERSI_DATA', String(Date.now() % 1e8)); }
 
@@ -1590,6 +1590,8 @@ const ALIAS_LOKASI = {
   'TLPG PANGKALAN SUSU': 'LPG PANGKALAN SUSU', 'TLPG TANJUNG UBAN': 'LPG TANJUNG UBAN', 'TLPG TELUK KABUNG': 'LPG TELUK KABUNG',
   // ganti nama mulai September 2026 (nama lama hanya ada di data Januari-September)
   'FT LHOKSEUMAWE': 'IT LHOKSEUMAWE', 'FT JAYAPURA': 'IT JAYAPURA', 'JOBBER TANJUNG PANDAN': 'FT TANJUNG PANDAN',
+  // data Oktober 2026 mencatat lokasi ini dengan dua nama; dihitung satu lokasi
+  'LPG MAKASSAR/BOSOWA': 'LPG MAKASSAR', 'LPG BANGKA': 'LPG PANGKAL BALAM',
 };
 function kunciLok(l) { const u = teks(l).toUpperCase(); return (ALIAS_LOKASI[u] || u).replace(/[^A-Z0-9]/g, ''); }
 /** "Sumbagut 1" / "SUMBAGUT II" -> "SUMBAGUT"; nama area yang tidak dikenal -> '' (area diambil dari lokasinya). */
